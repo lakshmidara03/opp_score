@@ -6,14 +6,16 @@ import "./App.css";
 
 const API_BASE_URL = process.env.REACT_APP_API_URL || "http://127.0.0.1:5000";
 
-const USERS = [
+const DEMO_USERS = [
   { id: "admin", name: "Admin User", password: "admin123", role: "admin" },
   { id: "1001", name: "Asha Kumar", password: "demo123", role: "employee" },
   { id: "1002", name: "Ravi Shah", password: "demo123", role: "employee" },
   { id: "1003", name: "Neha Patel", password: "demo123", role: "employee" }
 ];
 
-const EMPLOYEES = USERS.filter((user) => user.role === "employee").map((user) => ({
+const REGISTERED_USERS_KEY = "registeredUsers";
+
+const EMPLOYEES = DEMO_USERS.filter((user) => user.role === "employee").map((user) => ({
   id: user.id,
   name: user.name
 }));
@@ -43,9 +45,97 @@ const classifyPriority = (score) => {
   return "Low";
 };
 
+const classifyRisk = (probability, deal = {}) => {
+  let rawRisk = (1 - Math.min(Math.max(Number(probability || 0), 0), 1)) * 55;
+  const engagementScore = Number(deal.engagement_score ?? 0);
+  const numInteractions = Number(deal.num_interactions ?? deal.meetings_followups ?? 0);
+  const decisionMakerInvolved = Number(deal.decision_maker_involved ?? 0);
+  const daysInPipeline = Number(deal.days_in_pipeline ?? 0);
+  const stage = Number(deal.stage ?? 1);
+
+  if (engagementScore < 50) {
+    rawRisk += 12;
+  }
+  if (engagementScore < 20) {
+    rawRisk += 10;
+  }
+  if (numInteractions <= 1) {
+    rawRisk += 14;
+  }
+  if (numInteractions === 0) {
+    rawRisk += 8;
+  }
+  if (decisionMakerInvolved === 0) {
+    rawRisk += 20;
+  }
+  if (daysInPipeline <= 2) {
+    rawRisk += 6;
+  }
+  if (daysInPipeline > 40) {
+    rawRisk += 10;
+  }
+  if (stage <= 2) {
+    rawRisk += 4;
+  }
+
+  if (rawRisk < 20) {
+    return 0;
+  }
+  if (rawRisk < 45) {
+    return 1;
+  }
+  if (rawRisk < 70) {
+    return 2;
+  }
+  return 3;
+};
+
+const calculatePriorityScore = (deal) => {
+  const probability = Number(deal.win_probability ?? deal.probability ?? 0);
+  const riskScore = Number(deal.risk_score ?? deal.risk ?? classifyRisk(probability, deal));
+  const dealValue = Math.max(Number(deal.deal_value ?? 0), 0);
+  const stage = Math.max(Number(deal.stage ?? 1), 1);
+  const engagementScore = Math.max(Number(deal.engagement_score ?? 0), 0);
+  const valueNorm =
+    Math.min(Math.log1p(dealValue) / Math.log1p(100000), 1) * 100;
+  const stageNorm = Math.min(stage / 5, 1) * 100;
+  const engagementNorm = Math.min(engagementScore, 100);
+
+  return Number(
+    Math.max(
+      0,
+      Math.min(
+        100,
+        probability * 58
+          + valueNorm * 0.14
+          + stageNorm * 0.1
+          + engagementNorm * 0.08
+          + (((3 - Math.min(Math.max(riskScore, 0), 3)) / 3) * 20)
+      )
+    ).toFixed(2)
+  );
+};
+
 const normalizeDeal = (deal) => {
-  const normalizedPriority = Number(deal.priority_score ?? 0);
-  const normalizedRisk = Number(deal.risk_score ?? deal.risk ?? 0);
+  const hasProbability =
+    deal.win_probability !== undefined || deal.probability !== undefined;
+  const normalizedProbability = Number(deal.win_probability ?? deal.probability ?? 0);
+  const normalizedRisk =
+    deal.risk_score !== undefined || deal.risk !== undefined
+      ? Number(deal.risk_score ?? deal.risk ?? 0)
+      : hasProbability
+        ? classifyRisk(normalizedProbability, deal)
+        : 0;
+  const normalizedPriority =
+    deal.priority_score !== undefined
+      ? Number(deal.priority_score ?? 0)
+      : hasProbability
+        ? calculatePriorityScore({
+            ...deal,
+            win_probability: normalizedProbability,
+            risk_score: normalizedRisk
+          })
+        : 0;
 
   return {
     id: deal.id || generateId(),
@@ -56,8 +146,8 @@ const normalizeDeal = (deal) => {
     meetings_followups: Number(deal.meetings_followups ?? deal.num_interactions ?? 0),
     risk: normalizedRisk,
     risk_score: normalizedRisk,
-    priority_score: Number(normalizedPriority.toFixed(2)),
-    priority_label: deal.priority_label || classifyPriority(normalizedPriority)
+    priority_score: normalizedPriority,
+    priority_label: classifyPriority(normalizedPriority)
   };
 };
 
@@ -75,19 +165,53 @@ const getSavedUser = () => {
   }
 };
 
+const getSavedRegisteredUsers = () => {
+  const savedUsers = localStorage.getItem(REGISTERED_USERS_KEY);
+
+  if (!savedUsers) {
+    return [];
+  }
+
+  try {
+    const parsedUsers = JSON.parse(savedUsers);
+
+    if (!Array.isArray(parsedUsers)) {
+      return [];
+    }
+
+    return parsedUsers.filter(
+      (user) => user && user.id && user.name && user.password && user.role === "employee"
+    );
+  } catch {
+    return [];
+  }
+};
+
 function App() {
   const [deals, setDeals] = useState(() => {
     const savedDeals = localStorage.getItem("deals");
     return savedDeals ? JSON.parse(savedDeals).map(normalizeDeal) : [];
   });
   const [currentUser, setCurrentUser] = useState(() => getSavedUser());
-  const [currentPage, setCurrentPage] = useState("dashboard");
+  const [registeredUsers, setRegisteredUsers] = useState(() => getSavedRegisteredUsers());
+  const [currentPage, setCurrentPage] = useState(() => (getSavedUser() ? "dashboard" : "home"));
   const [loginForm, setLoginForm] = useState({
     role: "employee",
     userId: "",
     password: ""
   });
   const [loginError, setLoginError] = useState("");
+  const [signupForm, setSignupForm] = useState({
+    name: "",
+    userId: "",
+    password: "",
+    confirmPassword: ""
+  });
+  const [signupError, setSignupError] = useState("");
+  const [signupSuccess, setSignupSuccess] = useState("");
+  const [uploadingDataset, setUploadingDataset] = useState(false);
+  const [datasetUploadMessage, setDatasetUploadMessage] = useState("");
+  const [datasetUploadError, setDatasetUploadError] = useState("");
 
   useEffect(() => {
     localStorage.setItem("deals", JSON.stringify(deals));
@@ -100,6 +224,12 @@ function App() {
       localStorage.removeItem("currentUser");
     }
   }, [currentUser]);
+
+  useEffect(() => {
+    localStorage.setItem(REGISTERED_USERS_KEY, JSON.stringify(registeredUsers));
+  }, [registeredUsers]);
+
+  const allUsers = useMemo(() => [...DEMO_USERS, ...registeredUsers], [registeredUsers]);
 
   const visibleDeals = useMemo(() => {
     if (!currentUser) {
@@ -118,7 +248,7 @@ function App() {
 
     const userId = loginForm.userId.trim();
     const password = loginForm.password;
-    const user = USERS.find(
+    const user = allUsers.find(
       (item) => item.id === userId && item.password === password && item.role === loginForm.role
     );
 
@@ -151,10 +281,67 @@ function App() {
     setCurrentPage("dashboard");
   };
 
+  const handleSignup = (event) => {
+    event.preventDefault();
+
+    const name = signupForm.name.trim();
+    const userId = signupForm.userId.trim();
+    const password = signupForm.password;
+    const confirmPassword = signupForm.confirmPassword;
+
+    if (!name || !userId || !password || !confirmPassword) {
+      setSignupError("Please complete every field.");
+      return;
+    }
+
+    if (password.length < 6) {
+      setSignupError("Password must be at least 6 characters.");
+      return;
+    }
+
+    if (password !== confirmPassword) {
+      setSignupError("Passwords do not match.");
+      return;
+    }
+
+    const existingUser = allUsers.find((user) => String(user.id) === String(userId));
+    if (existingUser) {
+      setSignupError("That user ID is already taken.");
+      return;
+    }
+
+    const newUser = {
+      id: userId,
+      name,
+      password,
+      role: "employee"
+    };
+
+    setRegisteredUsers((currentUsers) => [...currentUsers, newUser]);
+    setCurrentUser({
+      id: newUser.id,
+      name: newUser.name,
+      role: newUser.role
+    });
+    setSignupError("");
+    setSignupSuccess("Account created successfully. You are now signed in.");
+    setSignupForm({
+      name: "",
+      userId: "",
+      password: "",
+      confirmPassword: ""
+    });
+    setCurrentPage("dashboard");
+  };
+
   const handleLogout = () => {
     setCurrentUser(null);
-    setCurrentPage("dashboard");
+    setCurrentPage("home");
     setLoginError("");
+    setSignupError("");
+    setSignupSuccess("");
+    setDatasetUploadMessage("");
+    setDatasetUploadError("");
   };
 
   const addDeal = (deal) => {
@@ -235,6 +422,296 @@ function App() {
     );
   };
 
+  const goToHome = () => {
+    setCurrentPage("home");
+  };
+
+  const goToLogin = () => {
+    setCurrentPage("login");
+    setLoginError("");
+    setSignupError("");
+    setSignupSuccess("");
+    setDatasetUploadMessage("");
+    setDatasetUploadError("");
+  };
+
+  const goToSignup = () => {
+    setCurrentPage("signup");
+    setLoginError("");
+    setSignupError("");
+    setSignupSuccess("");
+    setDatasetUploadMessage("");
+    setDatasetUploadError("");
+  };
+
+  const handleDatasetUpload = async (files) => {
+    const selectedFiles = Array.isArray(files) ? files : files ? [files] : [];
+
+    if (!selectedFiles.length) {
+      return;
+    }
+
+    const formData = new FormData();
+    selectedFiles.forEach((file) => {
+      formData.append("dataset", file);
+    });
+
+    setUploadingDataset(true);
+    setDatasetUploadMessage("");
+    setDatasetUploadError("");
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/train-from-upload`, {
+        method: "POST",
+        body: formData
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || "Unable to upload and train dataset.");
+      }
+
+      setDatasetUploadMessage(
+        data.message || "Dataset uploaded and model retrained."
+      );
+    } catch (error) {
+      setDatasetUploadError(error.message || "Unable to upload and train dataset.");
+    } finally {
+      setUploadingDataset(false);
+    }
+  };
+
+  const renderHomePage = () => (
+    <div className="public-shell">
+      <div className="app-glow app-glow-left" />
+      <div className="app-glow app-glow-right" />
+
+      <main className="public-container">
+        <section className="public-hero dashboard-panel">
+          <div className="public-hero-copy">
+            <span className="eyebrow">Opportunity Scoring Platform</span>
+            <h1>One place to understand your pipeline, your risks, and your next move.</h1>
+            <p>
+              Track deals, score opportunities, and keep your sales team aligned with a clean
+              home page, secure login page, and simple sign up flow.
+            </p>
+
+            <div className="home-cta-row">
+              <button type="button" className="primary-button" onClick={goToLogin}>
+                Login
+              </button>
+              <button type="button" className="ghost-button" onClick={goToSignup}>
+                Sign Up
+              </button>
+            </div>
+
+            <div className="home-note">
+              <span>Demo access</span>
+              <p>
+                Use admin / admin123 or 1001 / demo123 to explore the dashboard after login.
+              </p>
+            </div>
+          </div>
+
+          <div className="public-hero-side">
+            <article className="feature-card">
+              <span>Score faster</span>
+              <strong>Convert raw deal data into a clear priority view.</strong>
+              <p>
+                The dashboard ranks deals using model output, risk signals, and deal health.
+              </p>
+            </article>
+            <article className="feature-card">
+              <span>Work together</span>
+              <strong>Keep employees and admins in the same workspace.</strong>
+              <p>
+                Employees see their own deals while admins can view the full pipeline.
+              </p>
+            </article>
+            <article className="feature-card">
+              <span>Stay organized</span>
+              <strong>Login and sign up flows are now built into the app.</strong>
+              <p>
+                New users can create an employee account and go straight into the workspace.
+              </p>
+            </article>
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+
+  const renderLoginPage = () => (
+    <div className="public-shell">
+      <div className="app-glow app-glow-left" />
+      <div className="app-glow app-glow-right" />
+
+      <main className="public-container auth-container">
+        <section className="dashboard-panel auth-card">
+          <div className="auth-topbar">
+            <button type="button" className="nav-chip" onClick={goToHome}>
+              Home
+            </button>
+            <button type="button" className="nav-chip nav-chip-active" onClick={goToLogin}>
+              Login
+            </button>
+            <button type="button" className="nav-chip" onClick={goToSignup}>
+              Sign Up
+            </button>
+          </div>
+
+          <span className="panel-kicker">Authentication</span>
+          <h1>Login to your account</h1>
+          <p>Use a demo account or log in with an account you created on the sign up page.</p>
+
+          <form className="login-form" onSubmit={handleLogin}>
+            <label className="control-group">
+              <span>Role</span>
+              <select
+                value={loginForm.role}
+                onChange={(event) =>
+                  setLoginForm((current) => ({ ...current, role: event.target.value }))
+                }
+              >
+                <option value="employee">Employee</option>
+                <option value="admin">Admin</option>
+              </select>
+            </label>
+
+            <label className="control-group">
+              <span>User ID</span>
+              <input
+                type="text"
+                placeholder="admin, 1001, or your new ID"
+                value={loginForm.userId}
+                onChange={(event) =>
+                  setLoginForm((current) => ({ ...current, userId: event.target.value }))
+                }
+              />
+            </label>
+
+            <label className="control-group">
+              <span>Password</span>
+              <input
+                type="password"
+                placeholder="Enter password"
+                value={loginForm.password}
+                onChange={(event) =>
+                  setLoginForm((current) => ({ ...current, password: event.target.value }))
+                }
+              />
+            </label>
+
+            {loginError ? <div className="field-error">{loginError}</div> : null}
+
+            <button type="submit" className="primary-button">
+              Login
+            </button>
+          </form>
+
+          <div className="login-hint">
+            <span>Demo access</span>
+            <p>Admin: admin / admin123. Employee: 1001 / demo123.</p>
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+
+  const renderSignupPage = () => (
+    <div className="public-shell">
+      <div className="app-glow app-glow-left" />
+      <div className="app-glow app-glow-right" />
+
+      <main className="public-container auth-container">
+        <section className="dashboard-panel auth-card">
+          <div className="auth-topbar">
+            <button type="button" className="nav-chip" onClick={goToHome}>
+              Home
+            </button>
+            <button type="button" className="nav-chip" onClick={goToLogin}>
+              Login
+            </button>
+            <button type="button" className="nav-chip nav-chip-active" onClick={goToSignup}>
+              Sign Up
+            </button>
+          </div>
+
+          <span className="panel-kicker">Create account</span>
+          <h1>Sign up for a new employee account</h1>
+          <p>
+            Create a local demo account, then log in and start using the dashboard right away.
+          </p>
+
+          <form className="login-form" onSubmit={handleSignup}>
+            <label className="control-group">
+              <span>Full Name</span>
+              <input
+                type="text"
+                placeholder="Enter your name"
+                value={signupForm.name}
+                onChange={(event) =>
+                  setSignupForm((current) => ({ ...current, name: event.target.value }))
+                }
+              />
+            </label>
+
+            <label className="control-group">
+              <span>User ID</span>
+              <input
+                type="text"
+                placeholder="Choose a unique ID"
+                value={signupForm.userId}
+                onChange={(event) =>
+                  setSignupForm((current) => ({ ...current, userId: event.target.value }))
+                }
+              />
+            </label>
+
+            <label className="control-group">
+              <span>Password</span>
+              <input
+                type="password"
+                placeholder="Create a password"
+                value={signupForm.password}
+                onChange={(event) =>
+                  setSignupForm((current) => ({ ...current, password: event.target.value }))
+                }
+              />
+            </label>
+
+            <label className="control-group">
+              <span>Confirm Password</span>
+              <input
+                type="password"
+                placeholder="Confirm password"
+                value={signupForm.confirmPassword}
+                onChange={(event) =>
+                  setSignupForm((current) => ({
+                    ...current,
+                    confirmPassword: event.target.value
+                  }))
+                }
+              />
+            </label>
+
+            {signupError ? <div className="field-error">{signupError}</div> : null}
+            {signupSuccess ? <div className="success-message">{signupSuccess}</div> : null}
+
+            <button type="submit" className="primary-button">
+              Create Account
+            </button>
+          </form>
+
+          <div className="login-hint">
+            <span>Notes</span>
+            <p>New accounts are created as employee users in this demo app.</p>
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+
   const exportDeals = (visibleRows = visibleDeals) => {
     if (!visibleRows.length) {
       return;
@@ -273,6 +750,18 @@ function App() {
   };
 
   const renderPage = () => {
+    if (!currentUser) {
+      if (currentPage === "login") {
+        return renderLoginPage();
+      }
+
+      if (currentPage === "signup") {
+        return renderSignupPage();
+      }
+
+      return renderHomePage();
+    }
+
     switch (currentPage) {
       case "deals":
         return (
@@ -298,73 +787,17 @@ function App() {
             addDeal={addDeal}
             currentUser={currentUser}
             employeeOptions={EMPLOYEES}
+            onDatasetUpload={handleDatasetUpload}
+            uploadingDataset={uploadingDataset}
+            datasetUploadMessage={datasetUploadMessage}
+            datasetUploadError={datasetUploadError}
           />
         );
     }
   };
 
   if (!currentUser) {
-    return (
-      <div className="login-shell">
-        <div className="login-card dashboard-panel">
-          <span className="panel-kicker">Authentication</span>
-          <h1>Sign in to your deal workspace</h1>
-          <p>Admins can see every deal. Employees only see the deals assigned to them.</p>
-
-          <form className="login-form" onSubmit={handleLogin}>
-            <label className="control-group">
-              <span>Role</span>
-              <select
-                value={loginForm.role}
-                onChange={(event) =>
-                  setLoginForm((current) => ({ ...current, role: event.target.value }))
-                }
-              >
-                <option value="employee">Employee</option>
-                <option value="admin">Admin</option>
-              </select>
-            </label>
-
-            <label className="control-group">
-              <span>User ID</span>
-              <input
-                type="text"
-                placeholder="admin or 1001"
-                value={loginForm.userId}
-                onChange={(event) =>
-                  setLoginForm((current) => ({ ...current, userId: event.target.value }))
-                }
-              />
-            </label>
-
-            <label className="control-group">
-              <span>Password</span>
-              <input
-                type="password"
-                placeholder="Password"
-                value={loginForm.password}
-                onChange={(event) =>
-                  setLoginForm((current) => ({ ...current, password: event.target.value }))
-                }
-              />
-            </label>
-
-            {loginError ? <div className="field-error">{loginError}</div> : null}
-
-            <button type="submit" className="primary-button">
-              Login
-            </button>
-          </form>
-
-          <div className="login-hint">
-            <span>Demo access</span>
-            <p>
-              Admin: admin / admin123. Employees: 1001 / demo123, 1002 / demo123, 1003 / demo123.
-            </p>
-          </div>
-        </div>
-      </div>
-    );
+    return renderPage();
   }
 
   return (

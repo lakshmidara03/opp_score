@@ -14,6 +14,7 @@ const DealForm = ({ addDeal, currentUser, employeeOptions = [] }) => {
   const [decisionMakerInvolved, setDecisionMakerInvolved] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
+  const [predictionSummary, setPredictionSummary] = useState(null);
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -74,6 +75,14 @@ const DealForm = ({ addDeal, currentUser, employeeOptions = [] }) => {
         num_interactions: Number(numInteractions || 0),
         decision_maker_involved: Number(decisionMakerInvolved),
         ...data
+      });
+
+      setPredictionSummary({
+        winProbability: Number(data.win_probability || 0),
+        expectedRevenue: Number(data.expected_revenue || 0),
+        priorityScore: Number(data.priority_score || 0),
+        priorityLabel: data.priority_label || "Low",
+        explanation: Array.isArray(data.explanation) ? data.explanation : []
       });
 
       setDealValue("");
@@ -188,6 +197,49 @@ const DealForm = ({ addDeal, currentUser, employeeOptions = [] }) => {
           </p>
         </div>
       </div>
+
+      {predictionSummary ? (
+        <section className="prediction-summary-card">
+          <div className="prediction-summary-top">
+            <div>
+              <span className="panel-kicker">Live Model Result</span>
+              <h3>Estimated Win Probability</h3>
+            </div>
+            <strong className="prediction-summary-score">
+              {(predictionSummary.winProbability * 100).toFixed(1)}%
+            </strong>
+          </div>
+
+          <div className="prediction-summary-bar">
+            <div
+              className="prediction-summary-fill"
+              style={{ width: `${Math.max(6, predictionSummary.winProbability * 100)}%` }}
+            />
+          </div>
+
+          <div className="prediction-summary-grid">
+            <div>
+              <span>Expected revenue</span>
+              <strong>Rs. {predictionSummary.expectedRevenue.toLocaleString()}</strong>
+            </div>
+            <div>
+              <span>Priority score</span>
+              <strong>
+                {predictionSummary.priorityScore.toFixed(1)} / 100
+                <span className="prediction-summary-pill">{predictionSummary.priorityLabel}</span>
+              </strong>
+            </div>
+          </div>
+
+          {predictionSummary.explanation.length ? (
+            <ul className="prediction-summary-list">
+              {predictionSummary.explanation.slice(0, 3).map((reason, index) => (
+                <li key={index}>{reason}</li>
+              ))}
+            </ul>
+          ) : null}
+        </section>
+      ) : null}
 
       {submitError ? <div className="field-error">{submitError}</div> : null}
 

@@ -17,11 +17,21 @@ const riskLabels = {
   3: "Critical"
 };
 
-function Dashboard({ deals, addDeal, currentUser, employeeOptions }) {
+function Dashboard({
+  deals,
+  addDeal,
+  currentUser,
+  employeeOptions,
+  onDatasetUpload,
+  uploadingDataset,
+  datasetUploadMessage,
+  datasetUploadError
+}) {
   const [stageFilter, setStageFilter] = useState("");
   const [riskFilter, setRiskFilter] = useState("");
   const [search, setSearch] = useState("");
   const [selectedSpotlightDealId, setSelectedSpotlightDealId] = useState("");
+  const [selectedDatasetFiles, setSelectedDatasetFiles] = useState([]);
 
   const filteredDeals = deals
     .map((deal, index) => ({
@@ -135,8 +145,60 @@ function Dashboard({ deals, addDeal, currentUser, employeeOptions }) {
     setSelectedSpotlightDealId(event.target.value);
   };
 
+  const handleDatasetSubmit = async (event) => {
+    event.preventDefault();
+
+    if (!selectedDatasetFiles.length || typeof onDatasetUpload !== "function") {
+      return;
+    }
+
+    await onDatasetUpload(selectedDatasetFiles);
+    setSelectedDatasetFiles([]);
+    event.target.reset();
+  };
+
   return (
     <section className="dashboard-grid">
+      {currentUser?.role === "admin" ? (
+        <section className="dashboard-panel dataset-upload-panel">
+          <div className="panel-header">
+            <span className="panel-kicker">Admin Tools</span>
+            <h2>Upload Kaggle CSV and retrain</h2>
+            <p>
+              Drop in the Kaggle CRM opportunities CSV, then retrain the model from the browser.
+            </p>
+          </div>
+
+          <form className="dataset-upload-form" onSubmit={handleDatasetSubmit}>
+            <label className="control-group control-group-wide">
+              <span>CRM CSV, ZIP, or folder of CSV files</span>
+              <input
+                type="file"
+                accept=".csv,.zip"
+                multiple
+                webkitdirectory=""
+                onChange={(event) => setSelectedDatasetFiles(Array.from(event.target.files || []))}
+              />
+            </label>
+
+            <div className="form-actions">
+              <button
+                type="submit"
+                className="primary-button"
+                disabled={!selectedDatasetFiles.length || uploadingDataset}
+              >
+                {uploadingDataset ? "Training..." : "Upload & Train"}
+              </button>
+            </div>
+          </form>
+
+          {datasetUploadMessage ? (
+            <div className="success-message">{datasetUploadMessage}</div>
+          ) : null}
+          {datasetUploadError ? <div className="field-error">{datasetUploadError}</div> : null}
+        </section>
+      ) : null}
+
       <aside className="dashboard-panel dashboard-panel-form">
         <div className="panel-header">
           <span className="panel-kicker">Input</span>

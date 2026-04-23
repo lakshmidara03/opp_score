@@ -3,6 +3,8 @@ body {
   font-family: "Segoe UI", "Trebuchet MS", "Gill Sans", sans-serif;
   color: #e5eefc;
   background: #08111f;
+  overflow-x: auto;
+  overflow-y: auto;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -20,6 +22,7 @@ textarea {
 
 #root {
   min-height: 100vh;
+  min-width: 1440px;
 }
 
 code {
